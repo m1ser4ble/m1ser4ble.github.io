@@ -13,7 +13,7 @@ deeptutor_publisher: "saved-note-v1"
 {% raw %}
 공개 테스트용 원문입니다.  두 칸 공백과 문장을 유지합니다.
 
-검증 버전 1 — 본문은 모델이 다시 쓰지 않습니다.
+검증 버전 2 — 본문은 모델이 다시 쓰지 않습니다.
 
 ![복사 검증용 그림](/assets/deeptutor/de32f41b473b/d455009d7dab4396b910102ec53ade0eea485f64caa6eb3b5d1022ffddc51c20.png)
 
