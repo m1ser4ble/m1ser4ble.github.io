@@ -1,0 +1,96 @@
+---
+layout: "single"
+title: "GGUF와 GGML: 이름의 유래, 파일 구조, 추론 메커니즘"
+date: "2026-12-15 14:47:20 +0900"
+toc: true
+toc_sticky: true
+permalink: "/deeptutor/46b7ff9328c5/"
+categories: []
+tags: ["learning"]
+deeptutor_note_id: "46b7ff9328c5"
+deeptutor_publisher: "saved-note-v1"
+---
+{% raw %}
+# GGUF와 GGML: 이름의 유래, 파일 구조, 추론 메커니즘
+
+**GGUF는 모델 데이터를 담는 파일 형식이고, GGML은 그 데이터로 텐서 연산을 수행하는 라이브러리다.** `llama.cpp`는 GGUF를 읽고, 모델별 연산 순서를 구성하고, GGML의 연산 기능을 사용해 추론한다. 여기서 텐서는 가중치나 중간 계산값을 담는 다차원 배열이다.
+
+## 1. 약자와 이름의 유래
+
+| 이름 | 풀어 쓴 표기 | 근거 |
+| --- | --- | --- |
+| GGUF | **GGML Universal File** | `llama.cpp`[의 공식 ](https://github.com/ggml-org/llama.cpp/blob/master/gguf-py/README.md)`gguf-py`[ 문서](https://github.com/ggml-org/llama.cpp/blob/master/gguf-py/README.md)가 이 표기를 명시한다. IBM 등 다른 출처에는 다른 풀이가 있으나 여기서는 프로젝트 자체 표기를 따른다. |
+| GGML | **GG = Georgi Gerganov, ML = Machine Learning** | [IBM의 설명](https://www.ibm.com/think/topics/gguf-versus-ggml)에 따른 이름 풀이이다. [공식 README](https://github.com/ggml-org/ggml)에서는 기계학습용 텐서 라이브러리라는 정의를 확인했으나 이니셜 유래까지 명시한 1차 출처는 확인하지 못했다. |
+
+옛 문서의 ‘GGML 모델’은 라이브러리가 아니라 구형 **파일 포맷**을 뜻할 수 있다. GGUF가 대체한 것은 GGML·GGMF·GGJT 계열의 **저장 형식**이며, `ggml` 라이브러리는 계속 사용된다.
+
+## 2. 왜 GGUF가 생겼나
+
+GGUF가 나오기 전의 GGML·GGJT 파일은 모델 설정값을 정해진 순서로 저장했다. 그래서 항목을 추가하거나 빼면 기존의 **파일 읽기 코드**가 뒤따르는 값을 제대로 해석하지 못할 수 있었다. 파일 안에는 Llama처럼 모델의 계산 구조를 가리키는 식별자도 따로 없었다. [2023년 최초 제안: 구형 포맷의 한계](https://github.com/ggml-org/ggml/issues/220#drawbacks)
+
+GGUF는 메타데이터마다 **항목 이름, 값의 자료형, 값**을 함께 저장한다. 예를 들어 모델의 계산 구조는 `general.architecture`라는 이름으로 기록한다. `llama.cpp` 같은 프로그램에서 파일을 읽는 코드는 새 항목의 이름을 몰라도, 그 값이 이미 지원하는 자료형으로 저장돼 있다면 항목의 끝을 찾을 수 있다. 따라서 실행에 필요 없는 항목이라면 그 뜻을 몰라도 다음 항목으로 넘어갈 수 있다. [GGUF 공식 명세: 파일 구조](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md#file-structure) · [모델 구조 식별자 정의](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md#required)
+
+다만 파일의 구조를 읽을 수 있다고 해서 프로그램이 지원하지 않는 모델까지 실행할 수 있는 것은 아니다. 또 구형 포맷에서 GGUF로 처음 전환할 때는 [기존 파일과의 호환성이 깨졌다](https://github.com/ggml-org/llama.cpp/pull/2398).
+
+## 3. GGUF v3: 파일을 어떻게 읽나
+
+[공식 명세](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md)에 따르면 파일은 **고정 헤더 → 메타데이터 → 텐서 목록 → 정렬용 패딩 → 텐서 데이터** 순이다.
+
+1. 헤더의 식별 바이트 `GGUF`, 포맷 버전, 메타데이터 항목 수, 텐서 수를 읽는다.
+
+1. 메타데이터에서 `general.architecture` 같은 모델 식별 정보와 모델 설정, 토크나이저용 어휘 등을 읽는다.
+
+1. 텐서 목록에서 각 텐서의 이름, 모양, 자료형, 바이트 오프셋을 찾는다. 오프셋은 파일 시작이 아니라 **텐서 데이터 영역 시작** 기준이다.
+
+1. 텐서 바이트를 사용한다. 지원되는 로딩 경로에서 `mmap`은 파일을 가상 메모리에 매핑해 처음부터 모든 가중치를 별도 버퍼에 복사하지 않아도 되게 한다. 실제로 접근한 데이터는 메모리와 입출력 비용을 쓰며, GPU 실행 경로에서는 별도 장치 메모리로 전송할 수 있다.
+
+단일 파일 배포는 설계 목표이지 절대 규칙은 아니다. 분할 파일이나 멀티모달용 `mmproj` 등 보조 파일도 있을 수 있다.
+
+## 4. GGML: 추론 연산은 어떻게 실행되나
+
+[llama.cpp의 모델 추가 문서](https://github.com/ggml-org/llama.cpp/blob/master/docs/development/HOWTO-add-model.md)에서 GGUF 변환, 모델 아키텍처 구현, GGML 그래프 구현은 별개다. 예를 들어 Llama GGUF를 열면 `llama.cpp`가 메타데이터를 보고 해당 모델 구현을 선택하고 가중치를 연결한다. 입력 문장을 토큰 ID로 바꾼 뒤, 행렬곱이나 어텐션 등의 연산과 그 의존 관계를 **계산 그래프**로 구성한다. GGML은 중간 결과용 메모리를 준비하고 CPU·CUDA·Metal 같은 백엔드의 실제 연산 코드로 그래프를 계산한다. 엔진은 계산 결과인 다음 토큰 점수에서 토큰을 골라 생성을 이어 간다. 특정 연산의 지원 여부는 백엔드에 따라 다르다. [개발자들의 GGML 소개와 행렬곱 예제](https://huggingface.co/blog/introduction-to-ggml)에서는 `ggml_mul_mat`으로 연산을 표현하는 호출과 그래프를 실제 실행하는 호출이 구분된다.
+
+## 5. 양자화는 컨테이너와 별개의 선택이다
+
+`model-BF16.gguf`와 `model-Q4_K_M.gguf`는 같은 컨테이너를 쓰되 내부 가중치 표현이 다르다. `llama-quantize`[ 문서](https://github.com/ggml-org/llama.cpp/blob/master/tools/quantize/README.md)는 포맷 변환과 양자화를 별도 단계로 설명한다. 양자화는 값의 정밀도를 낮춰 저장 공간과 가중치에 필요한 메모리를 줄이는 대신 오차가 생길 수 있다. GGML의 양자화 지원 경로에서는 모델 전체를 고정밀 배열로 먼저 풀지 않고, 연산 중 블록 단위로 가중치 값을 해석하거나 양자화된 내적을 이용할 수 있다.
+
+예: `Q4_0`[ 구현](https://github.com/ggml-org/ggml/blob/master/src/ggml-common.h)은 가중치 32개를 16바이트의 4비트 코드와 2바이트의 스케일로 저장한다. 텐서 데이터 블록 기준으로 $18\times8/32=4.5$비트/가중치다. 같은 소스에서 `Q4_K`도 블록 기준 4.5비트지만 내부 구조는 다르다. 파일명 `Q4_K_M`은 모델 단위의 양자화 설정 이름이며, 개별 텐서의 자료형을 모두 보장하지 않는다. 낮은 비트가 언제나 더 빠른 것은 아니며, 실제 메모리 사용량에는 가중치 외에 KV 캐시와 작업 버퍼도 들어간다.
+
+## 6. 무엇을 선택할까
+
+- `llama.cpp`로 로컬에서 실행할 목적이라면 해당 버전이 **모델 아키텍처와 텐서 타입**을 지원하는 GGUF를 고른다. 확장자만으로 실행 가능 여부를 판단할 수 없다.
+
+- PyTorch·Transformers 학습이나 재변환을 위한 원본이라면 보통 [Safetensors](https://huggingface.co/docs/safetensors/index) 가중치와 모델 설정·토크나이저 파일을 유지하는 편이 편리하다. 이미 저비트로 양자화한 파일을 다시 양자화하면 추가 품질 손실이 생길 수 있다.
+
+- 양자화 파일을 고를 때는 파일 크기뿐 아니라 실제 장치의 RAM·VRAM, 문맥 길이, 필요한 생성 품질을 같이 본다.
+
+조사 범위: 2026년 12월 15일, GGUF v3 명세와 공개 프로젝트 문서·소스 기준. 실행 또는 성능 측정은 하지 않았다.
+
+## 출처
+
+**명칭과 포맷의 역사**
+
+- `llama.cpp`[의 ](https://github.com/ggml-org/llama.cpp/blob/master/gguf-py/README.md)`gguf-py`[ 공식 문서](https://github.com/ggml-org/llama.cpp/blob/master/gguf-py/README.md) — GGUF의 공식 프로젝트 내 명칭 표기.
+
+- `ggml`[ 공식 저장소](https://github.com/ggml-org/ggml) — `ggml`의 텐서 라이브러리 정의. [IBM의 GGUF·GGML 비교 글](https://www.ibm.com/think/topics/gguf-versus-ggml)은 GGML 이름의 유래를 설명하는 2차 출처다.
+
+- [GGUF 최초 제안](https://github.com/ggml-org/ggml/issues/220#drawbacks) — 구형 포맷의 모델 구조 식별자 부재와 설정 항목 추가 시의 호환성 문제.
+
+- `llama.cpp`[의 GGUF 전환 변경 기록](https://github.com/ggml-org/llama.cpp/pull/2398) — 구형 파일에서 GGUF로 전환할 때 기존 호환성이 깨진 배경.
+
+**파일 구조와 추론**
+
+- [GGUF 공식 명세](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md#file-structure) — 헤더, 메타데이터의 키·자료형·값, 텐서 정보와 데이터 배치. [모델 구조 식별자 정의](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md#required)에서 `general.architecture`를 확인할 수 있다.
+
+- `llama.cpp`[의 모델 추가 안내](https://github.com/ggml-org/llama.cpp/blob/master/docs/development/HOWTO-add-model.md) — GGUF 변환, 모델 구조 구현, 계산 그래프 구현의 구분.
+
+- [GGML 개발자들의 소개 글과 행렬곱 예제](https://huggingface.co/blog/introduction-to-ggml) — 계산 그래프 구성과 실행의 구분.
+
+**양자화와 모델 파일 선택**
+
+- `llama-quantize`[ 공식 문서](https://github.com/ggml-org/llama.cpp/blob/master/tools/quantize/README.md) — 포맷 변환과 양자화 절차.
+
+- `ggml`[의 양자화 블록 구현](https://github.com/ggml-org/ggml/blob/master/src/ggml-common.h) — `Q4_0`과 `Q4_K`의 저장 구조.
+
+- [Safetensors 공식 문서](https://huggingface.co/docs/safetensors/index) — 텐서 저장 형식과 사용법.
+{% endraw %}
