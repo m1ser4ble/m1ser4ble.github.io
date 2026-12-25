@@ -6,7 +6,7 @@ toc: true
 toc_sticky: true
 permalink: "/deeptutor/46b7ff9328c5/"
 categories: []
-tags: ["learning"]
+tags: []
 deeptutor_note_id: "46b7ff9328c5"
 deeptutor_publisher: "saved-note-v1"
 ---
